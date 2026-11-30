@@ -42,7 +42,7 @@ def uji_bentuk_model() -> None:
 def uji_simulasi_protokol(seed: int, epochs: int) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         folder_sim = Path(tmp) / "sesi_simulasi"
-        buat_simulasi_dummy.buat_sesi_simulasi(folder_sim)
+        buat_simulasi_dummy.buat_sesi(folder_sim)
         Xtr, ytr, Xva, yva, Xte, yte, meta = data.muat_dengan_meta(folder_sim)
         assert Xtr.shape == (722, 400, 7) and Xva.shape == (190, 400, 7) and Xte.shape == (912, 400, 7)
 

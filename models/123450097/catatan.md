@@ -22,7 +22,8 @@ Menggunakan **AdamW** (`lr=1e-3`, `weight_decay=1e-4`) dengan penjadwal **Cosine
 
 | ID | Data | RNN | Hidden / Layers | Patch | LR | Dropout | Epochs | val_acc | val_macro_f1 | Durasi (s) | Catatan |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| sim-01 | Simulasi (`buat_simulasi_dummy`, 722/190) | Bi-GRU | 64 / 2 | 4 | 1e-3 | 0.25 | 10 | — | — | — | Uji kerangka jalur RNN |
+| sim-01 | Simulasi (`buat_simulasi_dummy`, 722/190) | Bi-GRU | 64 / 2 | 4 | 1e-3 | 0.25 | 10 | 1.0000 | 1.0000 | — | Uji kerangka jalur RNN (`uji_simulasi.py`, epoch terbaik 5/10) |
+| meja-01 | Data meja 17 Nov (`sesi_meja_t26`, 473/135) | Bi-GRU | 64 / 2 | 4 | 1e-3 | 0.25 | 25 | 0.7630 | 0.6814 | 125.5 | Sprint 1, `--seed 1`, epoch terbaik 21/25, latensi 2,84 ms/jendela |
 
 ## Ablation (>= 2)
 
