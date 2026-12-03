@@ -5,9 +5,9 @@ Masukan baku protokol Tim 26: jendela 1 detik bergrid 400 Hz dengan 7 kanal
 """
 from __future__ import annotations
 
-import numpy as np
 import torch
 from torch import nn
+import numpy as np
 
 
 def ke_waktu_pertama(X: np.ndarray, layout: str = "auto") -> np.ndarray:
