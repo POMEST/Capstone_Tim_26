@@ -1,19 +1,21 @@
 """Pemuat dan pemotong jendela data Tim 26 (Deteksi penghalang aliran udara kipas).
 
-Kontrak protokol tim (dibekukan setelah Sprint 0 dengan persetujuan pembimbing):
+Kontrak protokol tim (Sprint 0–2):
     TUGAS = "klasifikasi"
     muat() -> (X_train, y_train, X_val, y_val, X_test, y_test)
 
-Aturan yang diterapkan:
+Aturan yang diterapkan (termasuk pembaruan Sprint 2):
 1. Masukan berasal dari ``imu.csv`` baris ``imu == "kipas"`` (400 Hz: ax, ay, az, gx, gy, gz)
    dan ``daya.csv`` baris ``kanal == "kipas"`` (200 Hz: arus), dipotong menjadi jendela 1 detik
    pada grid 400 Hz (``arus`` diinterpolasi linear ke grid 400 Hz -> bentuk ``[N, 400, 7]``).
 2. Membuang 1 detik pertama setiap kondisi (fase peralihan alat).
-3. Data uji dipisah per blok (seluruh kondisi & jendela dari blok uji tidak pernah muncul
+3. Menolak jendela yang memiliki celah waktu > 50 ms (``BATAS_CELAH_DETIK = 0.050``) pada jam
+   ESP32 di ``imu.csv`` maupun ``daya.csv`` (pembaruan Sprint 2 atas saran pembimbing).
+4. Data uji dipisah per blok (seluruh kondisi & jendela dari blok uji tidak pernah muncul
    pada data latih maupun validasi).
-4. Split latih/validasi memakai ``src.common.split.indeks`` (seed 2026) pada level kondisi
-   di dalam blok latih/validasi agar tidak ada kebocoran jendela antarkondisi yang sama.
-5. Normalisasi z-score per kanal dihitung hanya dari ``X_train``, lalu diterapkan ke
+5. Split latih/validasi memakai ``src.common.split.indeks`` (seed 2026) pada level kondisi
+   di dalam blok latih/validasi agar tidak ada kondisi yang muncul di latih & validasi sekaligus.
+6. Normalisasi z-score per kanal dihitung hanya dari ``X_train``, lalu diterapkan ke
    ``X_train``, ``X_val``, dan ``X_test``.
 """
 from __future__ import annotations
@@ -42,10 +44,21 @@ BUANG_AWAL_DETIK = 1.0
 JENDELA_DETIK = 1.0
 FS_IMU = 400
 FS_DAYA = 200
+BATAS_CELAH_DETIK = 0.050  # 50 ms batas celah maksimum dalam satu jendela 1 detik (Sprint 2)
 PORSI_VAL = 0.2
 
 KOLOM_IMU = ("ax", "ay", "az", "gx", "gy", "gz")
 NAMA_FITUR = (*KOLOM_IMU, "arus")
+
+
+def _celah_maks_detik(t_sampel: np.ndarray, w_awal: float, w_akhir: float) -> float:
+    """Hitung celah waktu terbesar (detik) antara batas jendela dan sampel di dalam [w_awal, w_akhir)."""
+    if len(t_sampel) == 0:
+        return w_akhir - w_awal
+    celah_awal = float(t_sampel[0] - w_awal)
+    celah_akhir = float(w_akhir - t_sampel[-1])
+    celah_dalam = float(np.max(np.diff(t_sampel))) if len(t_sampel) > 1 else 0.0
+    return max(celah_awal, celah_dalam, celah_akhir)
 
 
 def periksa_tanpa_kebocoran(
@@ -56,7 +69,7 @@ def periksa_tanpa_kebocoran(
     kondisi_val: np.ndarray | None = None,
     kondisi_test: np.ndarray | None = None,
 ) -> None:
-    """Pastikan tidak ada satuan pemisahan (blok) yang muncul di latih/val dan uji sekaligus."""
+    """Pastikan tidak ada satuan pemisahan yang bocor antar-split."""
     set_tr_blok = set(np.asarray(blok_train).tolist())
     set_va_blok = set(np.asarray(blok_val).tolist())
     set_te_blok = set(np.asarray(blok_test).tolist())
@@ -94,7 +107,10 @@ def _resolusi_folder_sesi(folder_sesi: Path | str | None) -> Path:
     return FOLDER_SESI_BAWAAN
 
 
-def _potong_jendela(folder: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _potong_jendela(
+    folder: Path,
+    batas_celah_detik: float | None = BATAS_CELAH_DETIK,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Baca desain.csv, imu.csv, daya.csv lalu potong menjadi jendela 1 detik."""
     for berkas in ("desain.csv", "imu.csv", "daya.csv"):
         if not (folder / berkas).exists():
@@ -160,13 +176,19 @@ def _potong_jendela(folder: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, n
             w_awal = t_efektif_awal + w * JENDELA_DETIK
             w_akhir = w_awal + JENDELA_DETIK
 
-            # Cek cakupan sampel minimum di dalam jendela 1 detik
+            # Cek cakupan sampel minimum & batas celah > 50 ms di dalam jendela 1 detik
             c_imu_0 = int(np.searchsorted(t_imu_k, w_awal - 1e-6, side="left"))
             c_imu_1 = int(np.searchsorted(t_imu_k, w_akhir - 1e-6, side="left"))
             c_daya_0 = int(np.searchsorted(t_daya_k, w_awal - 1e-6, side="left"))
             c_daya_1 = int(np.searchsorted(t_daya_k, w_akhir - 1e-6, side="left"))
             if (c_imu_1 - c_imu_0) < FS_IMU // 2 or (c_daya_1 - c_daya_0) < FS_DAYA // 2:
                 continue
+
+            if batas_celah_detik is not None:
+                celah_imu = _celah_maks_detik(t_imu_k[c_imu_0:c_imu_1], w_awal, w_akhir)
+                celah_daya = _celah_maks_detik(t_daya_k[c_daya_0:c_daya_1], w_awal, w_akhir)
+                if celah_imu > batas_celah_detik or celah_daya > batas_celah_detik:
+                    continue
 
             t_grid = w_awal + offset_grid
             jendela = np.empty((FS_IMU, len(NAMA_FITUR)), dtype=np.float32)
@@ -232,10 +254,11 @@ def _normalisasi_latih_saja(
 
 def muat_dengan_meta(
     folder_sesi: Path | str | None = None,
+    batas_celah_detik: float | None = BATAS_CELAH_DETIK,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
-    """Memuat data terpotong, tersplit per blok, ternormalisasi latih-saja, beserta metadata audit."""
+    """Memuat data terpotong, tersplit per blok/kondisi, ternormalisasi latih-saja, beserta metadata audit."""
     folder = _resolusi_folder_sesi(folder_sesi)
-    X_all, y_all, win_blok, win_kondisi = _potong_jendela(folder)
+    X_all, y_all, win_blok, win_kondisi = _potong_jendela(folder, batas_celah_detik=batas_celah_detik)
 
     blok_lv, blok_te = _bagi_blok_uji(y_all, win_blok)
 
@@ -268,6 +291,7 @@ def muat_dengan_meta(
 
     meta: dict[str, Any] = {
         "folder_sesi": str(folder),
+        "batas_celah_detik": batas_celah_detik,
         "fitur": NAMA_FITUR,
         "kelas": KELAS_PENGHALANG,
         "blok_train": sorted(np.unique(win_blok[mask_tr]).tolist()),

@@ -6,6 +6,7 @@ data/*
 *.pth
 *.ckpt
 __pycache__/
+.pytest_cache/
 .ipynb_checkpoints/
 .venv/
 # prediksi boleh di-commit (kecil); checkpoint model tidak
