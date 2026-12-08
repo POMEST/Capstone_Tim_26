@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import argparse
 import copy
+import os
 import random
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+# Impor torch sebelum numpy untuk mencegah galat inisialisasi DLL (WinError 1114) di Windows.
+import torch
 import numpy as np
 
 AKAR = Path(__file__).resolve().parents[2]
@@ -34,14 +37,17 @@ JUMLAH_KELAS_BAKU = 4
 
 
 def tetapkan_seed(seed: int) -> None:
-    """Tetapkan seed agar pelatihan dapat direproduksi."""
-    import torch
-
+    """Tetapkan seed dan mode deterministik agar pelatihan dapat direproduksi."""
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+    if hasattr(torch.backends, "cudnn"):
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+    torch.use_deterministic_algorithms(True, warn_only=True)
 
 
 def pilih_kanal_sensor(X: np.ndarray, sensor: str) -> np.ndarray:
@@ -290,7 +296,7 @@ def latih_dan_prediksi(
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Pelatihan dan evaluasi model Transformer Encoder (NIM 123450046).")
-    ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--final", action="store_true", help="sprint terakhir: evaluasi data uji sekali")
     ap.add_argument("--perangkat", default="cpu laptop")
     ap.add_argument("--epochs", type=int, default=30)
