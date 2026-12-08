@@ -10,6 +10,49 @@ datasetnya. Starter ini tidak memuat dataset apa pun; yang dibakukan adalah **ca
 mengevaluasi dan melaporkan**, sehingga lima model tim dibandingkan secara adil dan hasilnya
 dapat direproduksi.
 
+## Reproduksi Tim 26 — Deteksi Penghalang Aliran Udara Kipas
+
+- **Tugas & metrik utama**: Klasifikasi 4 kelas (`0%`, `25%`, `50%`, `75%` tutupan kertas), masukan getaran IMU (400 Hz) + arus kipas (200 Hz) berjendela 1 detik (`[N, 400, 7]`), metrik utama **F1-makro** (`src/protokol/PROTOKOL.md`).
+- **Jalur anggota**: `123450046` (`trf`), `123450062` (`cnn`), `123450097` (`rnn`), `123450122` (`tl`), ditambah pembanding non-DL `src.protokol.pembanding_rf` (statistik + FFT + Random Forest).
+
+### Urutan perintah reproduksi (dari akar repositori)
+
+1. **Pasang dependensi** (tambahan `pandas`, `scikit-learn`, `scipy` dipakai oleh pemotong protokol & pembanding Random Forest):
+
+   ```bash
+   pip install -r requirements.txt
+   pip install pandas scikit-learn scipy
+   ```
+
+2. **Siapkan data primer meja ke skema protokol** (pastikan sesi `data/sesi-20261117-160506/` sudah disalin ke `data/`):
+
+   ```bash
+   python models/123450062/siapkan_data_meja.py --sesi data/sesi-20261117-160506
+   ```
+
+   *(Untuk menguji alur dengan data simulasi, jalankan `python -m src.protokol.buat_simulasi_dummy` dan `python -m src.protokol.uji_protokol` dengan `data/MANIFEST.json` menunjuk `data/sesi_simulasi/`.)*
+
+3. **Jalankan pembanding non-DL (Random Forest + FFT)**:
+
+   ```bash
+   python -m src.protokol.pembanding_rf --seed 2026
+   ```
+
+4. **Jalankan baseline + seluruh jalur model dan rakit tabel komparasi** (`reports/hasil_komparasi.md`):
+
+   ```bash
+   # Sprint 1 (minimal 1 seed)
+   python run_all.py --seeds 1
+
+   # Sprint 2 (3 seed konfigurasi akhir)
+   python run_all.py --seeds 1 2 3
+
+   # Evaluasi akhir data uji (hanya sekali oleh Penjaga Data)
+   python run_all.py --seeds 1 2 3 --final
+   ```
+
+   Untuk menjalankan satu jalur anggota saja, gunakan `python models/<nim>/run.py --seed 1` (atau `python run_all.py --seeds 1 --hanya <nim>`).
+
 ## Struktur
 
 ```text
