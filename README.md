@@ -53,6 +53,29 @@ dapat direproduksi.
 
    Untuk menjalankan satu jalur anggota saja, gunakan `python models/<nim>/run.py --seed 1` (atau `python run_all.py --seeds 1 --hanya <nim>`).
 
+## Purwarupa B-min & Contoh Inferensi
+
+- **Jalur terpilih**: **Non-DL (`Statistik + FFT + Random Forest`)** — artefak `results/bmin/model_rf.joblib` dan skrip `inferensi.py`.
+- **Alasan pemilihan (akurasi + ukuran/latensi)**: Pada data meja Sprint 1 (protokol `X_val`, dalam-blok S0, `n=135`), Random Forest + FFT mencapai `val_macro_f1 = 0.6694` (`val_acc = 0.7704`), melampaui baseline (`0.4188`), CNN (`0.6272`), dan TL ResNet-18 (`0.5475`), serta sebanding dengan Transformer 3-seed (`0.6637 ± 0.0118`, ONNX `358.8 KB`) dan RNN seed 1 (`0.6814`), namun jauh lebih sederhana dan cepat dilatih (`2.4 s`).
+- **Ukuran & latensi CPU**: `406.1 KB` (`results/bmin/model_rf.joblib`), latensi inferensi `15.054 ms/jendela` untuk 1 contoh `[1, 400, 7]` (jauh di bawah jendela 1000 ms).
+- **Disclaimer (Status L3)**: Angka evaluasi di atas berasal dari validasi dalam-blok (**S0**) pada protokol `src/protokol/data.py`. Evaluasi lintas-blok (**S1**) berada pada `blok_test` yang belum dijalankan di Sprint 2 karena `--final` hanya dijalankan sekali pada evaluasi akhir.
+
+### Cara Menjalankan Inferensi B-min
+
+```bash
+python inferensi.py
+```
+
+### Contoh Inferensi pada Data Validasi (5 Jendela, Bukan Data Latih)
+
+| Indeks Val | Label Asli | Prediksi | Peringatan Purwarupa |
+|---|---|---|---|
+| 86 | tanpa penghalang | tanpa penghalang | normal |
+| 58 | kertas menutup 25% | kertas menutup 50% | ventilasi tertutup |
+| 9 | kertas menutup 50% | kertas menutup 50% | ventilasi tertutup |
+| 0 | kertas menutup 75% | kertas menutup 75% | ventilasi tertutup |
+| 1 | kertas menutup 75% | kertas menutup 75% | ventilasi tertutup |
+
 ## Struktur
 
 ```text
