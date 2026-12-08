@@ -128,6 +128,7 @@ def _ekspor_onnx(model, seq_len: int, in_channels: int, out_dir: Path) -> float 
             output_names=["logits"],
             dynamic_axes={"input": {0: "batch"}, "logits": {0: "batch"}},
             opset_version=17,
+            dynamo=False,
         )
         return onnx_path.stat().st_size / 1024.0
     except Exception as exc:
@@ -143,7 +144,7 @@ def latih_dan_prediksi(
     batch_size: int = 64,
     lr: float = 1e-3,
     weight_decay: float = 1e-4,
-    patch_size: int = 10,
+    patch_size: int = 20,
     d_model: int = 64,
     nhead: int = 4,
     num_layers: int = 2,
@@ -155,15 +156,17 @@ def latih_dan_prediksi(
     sensor: str = "semua",
     layout: str = "auto",
     ekspor_onnx: bool = True,
+    diagnostik_kecepatan: bool = False,
 ) -> tuple[np.ndarray, np.ndarray | None]:
     """Latih Transformer Encoder pada data protokol tim dan kembalikan (pred_val, pred_test|None)."""
+    import pandas as pd
     import torch
     from torch.utils.data import DataLoader, TensorDataset
 
     tetapkan_seed(seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    Xtr_raw, ytr_raw, Xva_raw, yva_raw, Xte_raw, _ = data.muat()
+    Xtr_raw, ytr_raw, Xva_raw, yva_raw, Xte_raw, _, meta = data.muat_dengan_meta()
     tugas = getattr(data, "TUGAS", "klasifikasi")
 
     Xtr = pilih_kanal_sensor(ke_waktu_pertama(Xtr_raw, layout=layout), sensor)
@@ -264,6 +267,19 @@ def latih_dan_prediksi(
     )
 
     pred_val = logits_val.argmax(axis=1).astype(np.int64)
+    if diagnostik_kecepatan:
+        folder_sesi = Path(meta["folder_sesi"])
+        df_desain = pd.read_csv(folder_sesi / "desain.csv")
+        _, _, _, win_kondisi = data._potong_jendela(folder_sesi)
+        mask_va_k = np.isin(win_kondisi, meta["kondisi_val"])
+        kondisi_va_win = win_kondisi[mask_va_k]
+        peta_kipas = dict(zip(df_desain["kondisi"].astype(int), df_desain["kipas"].astype(int)))
+        kipas_va = np.asarray([peta_kipas[int(k)] for k in kondisi_va_win], dtype=np.int64)
+        for spd in sorted(np.unique(kipas_va).tolist()):
+            m_spd = kipas_va == spd
+            f1_spd = macro_f1(yva[m_spd], pred_val[m_spd])
+            acc_spd = float((yva[m_spd] == pred_val[m_spd]).mean())
+            print(f"[{NIM}/{JALUR}] diagnostik kipas={spd} (n={int(m_spd.sum())}): val_acc={acc_spd:.4f} | val_macro_f1={f1_spd:.4f}", flush=True)
     pred_test = None
     if final and Xte is not None:
         logits_test, _ = _prediksi_batch(model, Xte, batch_size=batch_size, device=device)
@@ -281,7 +297,7 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--weight-decay", type=float, default=1e-4)
-    ap.add_argument("--patch-size", type=int, default=10)
+    ap.add_argument("--patch-size", type=int, default=20)
     ap.add_argument("--d-model", type=int, default=64)
     ap.add_argument("--nhead", type=int, default=4)
     ap.add_argument("--num-layers", type=int, default=2)
@@ -293,6 +309,7 @@ def main() -> None:
     ap.add_argument("--no-onnx", action="store_true")
     ap.add_argument("--sensor", choices=["semua", "getaran", "arus"], default="semua")
     ap.add_argument("--layout", choices=["auto", "nct", "ntc"], default="auto")
+    ap.add_argument("--diagnostik-kecepatan", action="store_true")
     a = ap.parse_args()
 
     t0 = time.time()
@@ -315,6 +332,7 @@ def main() -> None:
         sensor=a.sensor,
         layout=a.layout,
         ekspor_onnx=not a.no_onnx,
+        diagnostik_kecepatan=a.diagnostik_kecepatan,
     )
     durasi = time.time() - t0
 
