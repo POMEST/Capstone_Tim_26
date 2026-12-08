@@ -37,48 +37,71 @@ PITA_FREKUENSI_HZ = (
 )
 
 
-def ekstrak_fitur_statistik_fft(X: np.ndarray, fs: float = FS_HZ) -> np.ndarray:
-    """Ekstrak [RMS, puncak, kurtosis, energi pita FFT (4 pita)] per kanal -> [N, C * 7]."""
+def pilih_kanal_sensor(X: np.ndarray, sensor: str) -> np.ndarray:
+    """Pilih subset kanal [N, T, C]: semua | getaran | arus."""
+    arr = np.asarray(X, dtype=np.float32)
+    if sensor == "semua":
+        return arr
+    if sensor == "getaran":
+        return arr[:, :, :-1]
+    if sensor == "arus":
+        return arr[:, :, -1:]
+    raise ValueError(f"Mode sensor tidak dikenal: {sensor!r}")
+
+
+def ekstrak_fitur_statistik_fft(
+    X: np.ndarray,
+    fs: float = FS_HZ,
+    fitur_mode: str = "semua",
+) -> np.ndarray:
+    """Ekstrak fitur domain waktu (RMS, puncak, kurtosis) dan/atau 4 pita FFT per kanal."""
     arr = np.asarray(X, dtype=np.float64)
     if arr.ndim != 3:
         raise ValueError(f"Masukan harus [N, langkah, kanal], dapat {arr.shape}")
+    if fitur_mode not in ("semua", "statistik", "fft"):
+        raise ValueError(f"Mode fitur tidak dikenal: {fitur_mode!r}")
 
     n, t, c = arr.shape
-    rms = np.sqrt(np.mean(arr ** 2, axis=1))
-    puncak = np.max(np.abs(arr), axis=1)
-    kurt = kurtosis(arr, axis=1, fisher=True, bias=False)
-    kurt = np.nan_to_num(kurt, nan=0.0, posinf=0.0, neginf=0.0)
+    bagian: list[np.ndarray] = []
+    if fitur_mode in ("semua", "statistik"):
+        rms = np.sqrt(np.mean(arr ** 2, axis=1))
+        puncak = np.max(np.abs(arr), axis=1)
+        kurt = kurtosis(arr, axis=1, fisher=True, bias=False)
+        kurt = np.nan_to_num(kurt, nan=0.0, posinf=0.0, neginf=0.0)
+        bagian.extend([rms, puncak, kurt])
 
-    # Energi pita FFT (Parseval / spektrum daya satu sisi per kanal)
-    spek = np.fft.rfft(arr, axis=1)
-    daya = (np.abs(spek) ** 2) / max(1, t)
-    frek = np.fft.rfftfreq(t, d=1.0 / fs)
+    if fitur_mode in ("semua", "fft"):
+        spek = np.fft.rfft(arr, axis=1)
+        daya = (np.abs(spek) ** 2) / max(1, t)
+        frek = np.fft.rfftfreq(t, d=1.0 / fs)
+        for f_lo, f_hi in PITA_FREKUENSI_HZ:
+            mask = (frek >= f_lo) & (frek < f_hi)
+            energi = daya[:, mask, :].sum(axis=1) if np.any(mask) else np.zeros((n, c), dtype=np.float64)
+            bagian.append(energi)
 
-    daftar_pita = []
-    for f_lo, f_hi in PITA_FREKUENSI_HZ:
-        mask = (frek >= f_lo) & (frek < f_hi)
-        energi = daya[:, mask, :].sum(axis=1) if np.any(mask) else np.zeros((n, c), dtype=np.float64)
-        daftar_pita.append(energi)
-
-    fitur = np.concatenate([rms, puncak, kurt, *daftar_pita], axis=1)
-    return fitur.astype(np.float32)
+    return np.concatenate(bagian, axis=1).astype(np.float32)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=2026)
     ap.add_argument("--n-estimators", type=int, default=200)
+    ap.add_argument("--sensor", choices=("semua", "getaran", "arus"), default="semua")
+    ap.add_argument("--fitur", choices=("semua", "statistik", "fft"), default="semua")
+    ap.add_argument("--class-weight", choices=("none", "balanced"), default="none")
     ap.add_argument("--final", action="store_true", help="sprint terakhir: evaluasi data uji sekali")
     ap.add_argument("--perangkat", default="cpu laptop")
     a = ap.parse_args()
 
     t0 = time.time()
     Xtr, ytr, Xva, _, Xte, _ = data.muat()
-    Ftr = ekstrak_fitur_statistik_fft(Xtr)
-    Fva = ekstrak_fitur_statistik_fft(Xva)
+    Ftr = ekstrak_fitur_statistik_fft(pilih_kanal_sensor(Xtr, a.sensor), fitur_mode=a.fitur)
+    Fva = ekstrak_fitur_statistik_fft(pilih_kanal_sensor(Xva, a.sensor), fitur_mode=a.fitur)
 
+    cw = "balanced" if a.class_weight == "balanced" else None
     clf = RandomForestClassifier(
         n_estimators=a.n_estimators,
+        class_weight=cw,
         random_state=a.seed,
         n_jobs=-1,
     )
@@ -112,7 +135,7 @@ def main() -> None:
         a.perangkat,
     ]
     if a.final and Xte is not None:
-        Fte = ekstrak_fitur_statistik_fft(Xte)
+        Fte = ekstrak_fitur_statistik_fft(pilih_kanal_sensor(Xte, a.sensor), fitur_mode=a.fitur)
         pred_test = clf.predict(Fte).astype(np.int64)
         np.save(out / "pred_test.npy", pred_test)
         perintah += ["--pred-test", str(out / "pred_test.npy")]
