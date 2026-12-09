@@ -122,7 +122,7 @@ def latih_dan_prediksi(
     yva: np.ndarray | None = None,
     Xte: np.ndarray | None = None,
     *,
-    rnn_type: str = "gru",
+    rnn_type: str = "lstm",
     hidden_size: int = 64,
     num_layers: int = 2,
     patch_size: int = 4,
@@ -243,7 +243,7 @@ def bangun_parser() -> argparse.ArgumentParser:
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--final", action="store_true", help="sprint terakhir: evaluasi data uji sekali")
     ap.add_argument("--perangkat", default="cpu laptop")
-    ap.add_argument("--rnn-type", choices=("gru", "lstm"), default="gru")
+    ap.add_argument("--rnn-type", choices=("gru", "lstm"), default="lstm")
     ap.add_argument("--hidden-size", type=int, default=64)
     ap.add_argument("--num-layers", type=int, default=2)
     ap.add_argument("--patch-size", type=int, default=4)

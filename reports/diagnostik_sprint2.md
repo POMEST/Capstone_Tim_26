@@ -49,9 +49,9 @@
 
 | Kelas Penghalang | Pasangan Blok | Jumlah Jendela (≤ 50 ms) | Akurasi Sidik Blok | F1-Makro Sidik Blok |
 |---|---|---|---|---|
-| tanpa penghalang | [4, 5] | 391 | 0.5595 | 0.5180 |
-| kertas menutup 25% | [3, 7] | 346 | 0.9710 | 0.9374 |
-| kertas menutup 50% | [2, 6] | 225 | 0.9871 | 0.9216 |
+| tanpa penghalang | [4, 5] | 391 | 0.5652 | 0.5092 |
+| kertas menutup 25% | [3, 7] | 346 | 0.9565 | 0.9471 |
+| kertas menutup 50% | [2, 6] | 225 | 0.9871 | 0.9819 |
 | kertas menutup 75% | [1, 8] | 255 | 0.9728 | 0.8941 |
 
 ## 4. Uji Geser & Permutasi Label (Train/Val Sprint 2, RF)
