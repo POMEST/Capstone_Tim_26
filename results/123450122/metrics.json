@@ -1,7 +1,7 @@
 {
   "metrik": {
-    "val_acc": 0.544304,
-    "val_macro_f1": 0.420405
+    "val_acc": 0.56962,
+    "val_macro_f1": 0.395455
   },
   "seed": 3,
   "data_hash": "af7acc147432cbea131238eecc5f629e",
@@ -9,5 +9,5 @@
   "model": "tl",
   "n_val": 79,
   "n_test": 0,
-  "durasi_detik": 139.7
+  "durasi_detik": 98.3
 }
