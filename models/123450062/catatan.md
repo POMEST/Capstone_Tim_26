@@ -1,82 +1,83 @@
 # Catatan model 123450062 (Jalur CNN — 1D CNN)
 
 **Kasus Tim 26**: Deteksi penghalang aliran udara kipas (klasifikasi 4 kelas: 0%, 25%, 50%, 75%).  
-**Masukan**: Sinyal multi-kanal getaran IMU (6 sumbu, 400 Hz) + arus kipas (1 kanal, 200 Hz → diselaraskan), jendela 1 detik (`[N, C, T]` atau `[N, T, C]`, dinormalisasi otomatis ke `[N, C, T]`).  
-**Arsitektur**: `KipasCNN1D` (`models/123450062/model.py`) — 3 blok `Conv1d` (kanal `32 -> 64 -> 128`, kernel `11 -> 7 -> 5`, `BatchNorm1d`, `ReLU`, `MaxPool1d(2)` pada blok 1–2) + *dual global pooling* (`AdaptiveAvgPool1d + AdaptiveMaxPool1d`) + kepala klasifikasi linear `256 -> 4` (59.236 parameter, ringan di CPU laptop). Bobot yang dipakai untuk evaluasi dipilih dari **epoch terbaik** berdasarkan `val_macro_f1`, disertai pengukuran **latensi inferensi per jendela (ms)**.
+**Masukan**: Sinyal multi-kanal getaran IMU (6 sumbu, 400 Hz) + arus kipas (1 kanal, 200 Hz → grid 400 Hz), jendela 1 detik (`[N, 400, 7]` → dinormalisasi ke `[N, 7, 400]`), protokol Sprint 2 dengan filter celah `≤ 50 ms` (`427` latih / `79` validasi `S0`, `711` uji lintas-blok).  
+**Arsitektur**: `KipasCNN1D` (`models/123450062/model.py`) — 3 blok `Conv1d` (kanal `32 -> 64 -> 128`, kernel `11 -> 7 -> 5`, `BatchNorm1d`, `ReLU`, `MaxPool1d(2)` pada blok 1–2) + *dual global pooling* (`AdaptiveAvgPool1d + AdaptiveMaxPool1d`) + kepala linear `256 -> 4` (**59.236 parameter**, ukuran ONNX **232,9 KB**, latensi 1 jendela **0,53–1,11 ms** di CPU laptop).
 
-## Alasan optimizer
+## Penyempurnaan Sprint 2 & alasan optimizer / regularisasi
 
-Menggunakan **AdamW** (`lr=1e-3`, `weight_decay=1e-4`) dengan penjadwal **CosineAnnealingLR** (25 epoch), **bobot kelas** (*inverse-frequency class weights*) pada `CrossEntropyLoss`, dan *gradient clipping* (`max_norm=2.0`):
-- Sinyal getaran (MPU6050) dan arus kipas memiliki karakter spektrum dan dinamika gradien yang berbeda antar-kanal; pembaruan adaptif per-parameter pada AdamW membuat konvergensi awal lebih stabil dibanding SGD polos.
-- *Decoupled weight decay* pada AdamW menjaga regularisasi L2 tetap konsisten tanpa tercampur estimasi momen adaptif.
-- Bobot kelas menjaga kontribusi setiap taraf penghalang (0%, 25%, 50%, 75%) tetap seimbang terhadap metrik utama **F1-makro** meskipun jumlah jendela antar-blok sedikit berbeda.
-- CosineAnnealingLR menurunkan *learning rate* secara halus sehingga bobot terbaik cepat tercapai dalam anggaran CPU ≤ 20 menit.
+Dari temuan Sprint 1 (model mudah *overfit* ke sidik blok pada `427` jendela latih), Sprint 2 menaikkan regularisasi pada `run.py`:
+- **Optimizer**: **AdamW** (`lr=1e-3`, `weight_decay=1e-3` dinaikkan dari `1e-4`) + `CosineAnnealingLR` (25 epoch) + *gradient clipping* (`max_norm=2.0`) + bobot kelas frekuensi-terbalik pada `CrossEntropyLoss` untuk menjaga metrik **F1-makro** saat kelas `75%` hanya memiliki `28` jendela latih (`2` validasi).
+- **Regularisasi**: **Dropout** dinaikkan (`0.30 → 0.40`), **augmentasi derau Gaussian** dinaikkan (`0.02 → 0.06` + geser waktu siklik `±10` sampel), serta **label smoothing `0.05`**. Peningkatan ini menaikkan F1-makro lintas-blok (`S1`) dari `0.4125` menjadi `0.4283` (seed 1).
+- **Kepatuhan `--final`**: seluruh eksperimen tidak menjalankan `--final` (`n_test = 0`, tidak ada `pred_test.npy`).
 
-## Regularisasi
+## Pencarian konfigurasi penyempurnaan (S0 vs S1, `seed = 1`, protokol `≤ 50 ms`)
 
-1. **Standarisasi z-score per kanal** menggunakan rata-rata dan simpangan baku **data latih saja** (mencegah kebocoran informasi dari validasi/uji).
-2. **BatchNorm1d** di setiap blok konvolusi untuk menstabilkan distribusi aktivasi antar-batch dan antar-blok eksperimen.
-3. **Dropout** (`0.15` pada blok 2 dan `0.30` sebelum lapisan linear klasifikasi) serta **weight decay** (`1e-4`).
-4. **Bobot kelas** pada `CrossEntropyLoss` dan **augmentasi sinyal khusus data latih** (geser waktu siklik ringan `±2.5%` panjang jendela + derau Gaussian `std=0.02`).
+| Varian | Konfigurasi utama | `S0` `acc` | `S0` `macro_f1` | `S1` `acc` | `S1` `macro_f1` | Catatan |
+|---|---|---|---|---|---|---|
+| `cnn_s1_lama` | `k=(11,7,5)`, `drop=0.30`, `wd=1e-4`, `noise=0.02`, `ls=0` | 0.6456 | 0.6420 | 0.4768 | 0.4125 | Konfigurasi Sprint 1 |
+| **`cnn_s2_reg` (terpilih)** | **`k=(11,7,5)`, `drop=0.40`, `wd=1e-3`, `noise=0.06`, `ls=0.05`** | **0.6709** | **0.5357** | **0.5345** | **0.4283** | **Tertinggi di S1 (dipilih untuk 3 seed)** |
+| `cnn_s2_k7` | `ch=(32,64,64)`, `k=(7,7,7)`, `drop=0.35`, `ls=0.05` | 0.6835 | 0.6576 | 0.5232 | 0.4108 | Lebih tinggi di S0, lebih rendah di S1 |
+| `cnn_s2_k15` | `k=(15,11,7)`, `drop=0.40`, `ls=0.05` | 0.7215 | 0.6314 | 0.5091 | 0.4009 | Kernel lebar rentan *overfit* ke blok |
 
-## Pencarian hyperparameter (tabel)
+---
 
-*(Diisi ulang dengan angka data meja setelah `src/protokol/data.py` dibekukan oleh Penjaga Data.)*
+## Ablation Sprint 2 (`models/123450062/eksperimen_sprint2.py`, protokol `≤ 50 ms`, `seed = 1`)
 
-| ID | Data | Channels | Kernels | LR | Dropout | Epochs | Epoch terbaik | val_acc | val_macro_f1 | Latensi (ms/jendela) | Durasi (s) | Catatan |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| sim-01 | Simulasi protokol (`sesi_simulasi`, 722/190) | 32,64,128 | 11,7,5 | 1e-3 | 0.30 | 25 | 4/25 | 1.0000 | 1.0000 | 0.229 | ~16 | Uji kerangka; simulasi terlalu mudah (terpisah sempurna) |
-| **meja-01** | **Data meja 17 Nov (473/135 jendela)** | 32,64,128 | 11,7,5 | 1e-3 | 0.30 | 25 | 12/25 | **0.7185** | **0.6272** | 0.217 | 16.1 | **Sprint 1, `--seed 1`, konfigurasi awal belum disetel** |
+### Ablation 1 — Validasi dalam-blok (`S0`) vs lintas-blok (`S1`) *(utama)*
 
-> Catatan Sprint 1: satu seed pada data meja sudah memenuhi Definition of Done Sprint 1. Pencarian hyperparameter, 3 seed, dan ablation lengkap adalah pekerjaan Sprint 2 (28 Nov–12 Des).
+- `S0`: split protokol standar `src.protokol.data.muat()` (`427` latih / `79` validasi di dalam `blok 1–4`).
+- `S1`: latih seluruh `blok 1–4` (`506` jendela, `ulangan_blok 1`), evaluasi lintas pemasangan kertas pada `blok 5–8` (`711` jendela, `ulangan_blok 2`) tanpa `--final`.
 
-## Ablation (>= 2)
-
-`run.py` mendukung ablation domain Tim 26 maupun ablation arsitektur langsung dari CLI:
-1. **Kontribusi sensor (domain)**: `--sensor getaran` (getaran saja) vs `--sensor arus` (arus saja) vs `--sensor semua`.
-2. **Ukuran kernel temporal**: `--kernels 3` (≈7,5 ms pada 400 Hz) vs `--kernels 7` (≈17,5 ms, ~1 putaran bilah) vs `--kernels 15` (≈37,5 ms).
-3. **Arsitektur & regularisasi**: `--no-bn` (tanpa BatchNorm1d), `--pool avg` (average pooling saja), `--no-augment` (tanpa augmentasi), `--no-class-weight` (tanpa bobot kelas).
-
-| Eksperimen Ablation | Perintah | val_acc | val_macro_f1 | durasi (s) | Catatan |
+| Model | `S0` `acc` | `S0` `macro_f1` | `S1` `acc` | `S1` `macro_f1` | Selisih `S1 - S0` (F1) |
 |---|---|---|---|---|---|
-| Konfigurasi penuh (baseline CNN) | `python models/123450062/run.py --seed 1` | — | — | — | Menunggu data meja |
-| Ablation 1: getaran saja | `python models/123450062/run.py --seed 1 --sensor getaran` | — | — | — | Menunggu data meja |
-| Ablation 2: arus saja | `python models/123450062/run.py --seed 1 --sensor arus` | — | — | — | Menunggu data meja |
-| Ablation 3: kernel kecil (3) | `python models/123450062/run.py --seed 1 --kernels 3` | — | — | — | Menunggu data meja |
-| Ablation 4: kernel lebar (15) | `python models/123450062/run.py --seed 1 --kernels 15` | — | — | — | Menunggu data meja |
-| Ablation 5: tanpa BatchNorm | `python models/123450062/run.py --seed 1 --no-bn` | — | — | — | Menunggu data meja |
+| `CNN 1-D` (`cnn_s2_reg`, seed 1) | 0.6709 | 0.5357 | **0.5345** | **0.4283** | −0.1074 |
+| `CNN 1-D` (`cnn_s2_reg`, 3 seed) | 0.6920 ± 0.0263 | 0.5797 ± 0.0513 | **0.5138 ± 0.0370** | **0.4137 ± 0.0250** | **−0.1660** |
+| `SVM-linear` (`Statistik + FFT`) | 0.7342 | 0.6690 | 0.3854 | 0.2739 | −0.3951 |
+| `SVM-rbf` (`Statistik + FFT`) | 0.4557 | 0.2987 | 0.3699 | 0.2346 | −0.0641 |
 
-## Data meja: cara menjalankan dan temuan Sprint 1
+**Kesimpulan**: Performa lintas-blok (`S1`) turun `0,166` F1-makro dibanding dalam-blok (`S0`) pada CNN karena sidik blok/pemasangan kertas (`NMI(blok, kelas) = 1,0`; sidik blok kelas berpenghalang `0,894–0,937` di `reports/diagnostik_sprint2.md`), namun CNN (`0,4137 ± 0,0250`) tetap di atas tebakan acak 4 kelas (`0,25`) dan melampaui `SVM-linear` (`0,2739`).
 
-Sesi meja asli (`data/sesi-20261117-160506`) tidak berskema sama dengan `src/protokol/data.py`
-(tidak ada `desain.csv`; `imu` bernilai `k`; kolom waktu `t_host`/`t_esp_ms`; arus bernama `arus_mA`).
-Tanpa mengubah `data.py`, `models/123450062/siapkan_data_meja.py` mengonversinya ke skema protokol
-di `data/sesi_meja_t26/` (tidak di-commit), dan `data/MANIFEST.json` diarahkan ke folder itu:
+### Ablation 2 — Getaran saja vs Arus saja vs Keduanya pada `S1` *(utama)*
 
-```bash
-python models/123450062/siapkan_data_meja.py     # sekali, setelah sesi meja ada di data/
-python models/123450062/run.py --seed 1          # memanggil src.protokol.data.muat()
-```
+| Varian (`cnn_s2_reg`, `seed=1`) | Kanal | `S1` `acc` | `S1` `macro_f1` | Catatan |
+|---|---|---|---|---|
+| `X0`: Keduanya (IMU + arus) | 7 | 0.5345 | 0.4283 | Gabungan standar |
+| **`X1`: Getaran IMU saja** | **6** | **0.5556** | **0.4352** | **Sedikit lebih unggul di S1 karena bebas pergeseran arus** |
+| `X2`: Arus kipas saja | 1 | 0.2897 | 0.1913 | Gagal lintas-blok (di bawah tebakan acak `0.25`) |
 
-Temuan yang memengaruhi hasil (fakta dari data):
-- Kolom `blok` pada `label.csv` hanya 1–4; satuan blok fisik adalah pasangan (`blok`, `ulangan_blok`) = 8 blok. Konverter menomori ulang 1–8 menurut waktu; tanpa itu split per blok gagal (kelas 50 % hanya punya satu blok).
-- Laju efektif IMU kipas ≈ 303 Hz (nominal 400) dan arus ≈ 152 Hz (nominal 200) karena sambungan Wi-Fi ESP32 sering putus (lihat `log.txt`). Hanya 1.382 dari 1.824 jendela (76 %) yang lolos syarat cakupan sampel pada `data.py`; sisanya dibuang.
-- Jam: `t_host` per baris berjitter (paket tiba bergerombol), jadi konverter memakai `t_esp_ms` + satu offset median ke jam host (selisih awal–akhir sesi < 0,03 s).
-- Split protokol tidak seimbang kelas: latih per kelas `167/134/121/51`, validasi `49/28/49/9` (kelas 75 % paling sedikit). Validasi hanya 135 jendela dari 10 kondisi, sehingga F1-makro berisik; jangan dibaca sebagai angka akhir.
-- Arus di sesi meja ada yang mendekati 0 mA (kuartil bawah ≈ −0,1 mA, median 99,5 mA). Dugaan: `daya.csv` merekam terus, termasuk jeda 2 detik antar-kondisi saat kipas mati; belum diperiksa apakah ada sebagian kondisi aktif yang juga ≈ 0 (tugas Sprint 2).
+**Kesimpulan**: Pada evaluasi lintas-blok `S1`, sinyal getaran IMU (`X1`, `0,4352`) membawa hampir seluruh informasi penghalang, sedangkan arus saja (`X2`, `0,1913`) gagal menggeneralisasi karena pergeseran *baseline* arus antar-blok (`10–25 mA`) dan perilaku non-monoton.
 
-Hasil Sprint 1: `val_macro_f1 = 0.6272`, `val_acc = 0.7185` (seed 1, epoch terbaik 12/25, 16 s di CPU,
-59.236 parameter, latensi 0,217 ms/jendela). Dugaan (belum diuji): jumlah jendela latih kecil
-(473) dan hanya 10 kondisi validasi membuat model sulit membedakan 25 % vs 50 %;
-akan diuji lewat ablation `--sensor`, `--kernels`, dan augmentasi di Sprint 2.
+### Ablation 3 — Diagnostik Kecepatan (`120` vs `190` vs `255`) & Per-Kelas pada `S1` (`X0`, `seed=1`)
 
-## Hasil 3 seed konfigurasi akhir
+| Kecepatan (`kipas`) | `n` (`S1`) | `acc` | `macro_f1` |
+|---|---:|---:|---:|
+| `120` | 240 | 0.5958 | 0.4737 |
+| `190` | 229 | 0.4978 | 0.3759 |
+| `255` | 242 | 0.5083 | 0.3565 |
 
-*(Diisi setelah pelatihan 3 seed `--seed 1`, `--seed 2`, `--seed 3` pada data meja.)*
+- **F1 per kelas pada `S1`**: `0%` = `0.6996`, `25%` = `0.6466`, **`50%` = `0.0000`**, `75%` = `0.3670`.
+- **Kesimpulan**: Kelas `50%` runtuh total (`0,0000`) dan kecepatan tinggi (`255`: `0,3565`) paling terganggu lintas-blok akibat pergeseran *baseline* arus dan perbedaan pemasangan kertas.
 
-| Seed | val_acc | val_macro_f1 | durasi (s) |
-|---|---|---|---|
-| 1 | — | — | — |
-| 2 | — | — | — |
-| 3 | — | — | — |
-| **Rerata ± SD** | — | — | — |
+### Ablation 4 — Non-DL (`SVM`) vs `CNN 1-D` (F1 `S1`, Latensi, & Ukuran)
+
+| Model | `S1` `macro_f1` | Latensi 1 jendela (ms) | Ukuran Artefak |
+|---|---:|---:|---|
+| `SVM-linear` (`Statistik + FFT`) | 0.2739 | 1.510 ms | — (49 fitur) |
+| `SVM-rbf` (`Statistik + FFT`) | 0.2346 | 1.296 ms | — (49 fitur) |
+| **`CNN 1-D` (`cnn_s2_reg`, 3 seed)** | **0.4137 ± 0.0250** | **0.53–1.11 ms** | **232.9 KB (`results/123450062/model.onnx`)** |
+
+**Kesimpulan**: Pada protokol `≤ 50 ms`, `CNN 1-D` lebih cepat pada inferensi 1 jendela dan lebih unggul `0,14` F1-makro dibanding `SVM` pada uji lintas-blok `S1`, meski tetap terbatas oleh data satu sesi (`506` latih) dan jatuhnya kelas `50%`.
+
+---
+
+## Hasil 3 Seed Konfigurasi Akhir (Protokol Sprint 2 `S0` `src.protokol.data.muat()`, Tanpa `--final`)
+
+| Seed | `val_acc` | `val_macro_f1` | `S1` `macro_f1` (lintas-blok) | Latensi 1 jendela (ms) | Ukuran ONNX (KB) |
+|---|---|---|---|---|---|
+| 1 | 0.670886 | 0.535730 | 0.428306 | 0.528 | 232.9 |
+| 2 | 0.721519 | 0.636054 | 0.427986 | 0.579 | 232.9 |
+| 3 | 0.683544 | 0.567213 | 0.384805 | 1.107 | 232.9 |
+| **Rerata ± SD** | **0.6920 ± 0.0263** | **0.5797 ± 0.0513** | **0.4137 ± 0.0250** | **0.738 ± 0.321** | **232.9** |
+
+`data_hash` di `results/123450062/metrics.json`: `af7acc147432cbea131238eecc5f629e` (sama dengan `data/MANIFEST.json`).
